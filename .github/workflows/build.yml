@@ -32,8 +32,11 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK Licenses
+        run: |
+          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          yes | sdkmanager --licenses --sdk_root=$ANDROID_SDK_ROOT >/dev/null || true
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
