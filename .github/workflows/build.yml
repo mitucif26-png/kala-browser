@@ -1,4 +1,4 @@
-name: Build Android APK
+Name: Build Android APK
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
       - name: Extract project ZIP
         run: |
           mkdir -p extracted
-          unzip -q "kala-browser (4).zip" -d extracted
+          unzip -q "kala-browser.zip" -d extracted
           if [ -f "extracted/gradlew" ]; then
             cp -r extracted/. .
           else
