@@ -1,10 +1,13 @@
-Name: Build Android APK
+name: Build Android APK
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+
+permissions:
+  contents: read
 
 jobs:
   build-apk:
@@ -16,18 +19,28 @@ jobs:
 
       - name: Extract project ZIP
         run: |
+          set -euo pipefail
+          rm -rf extracted
           mkdir -p extracted
           unzip -q "kala-browser.zip" -d extracted
+
           if [ -f "extracted/gradlew" ]; then
-            cp -r extracted/. .
+            SRC_DIR="extracted"
           else
-            SUBDIR=$(find extracted -maxdepth 3 -name "gradlew" -exec dirname {} \; | head -n 1)
-            cp -r "$SUBDIR"/. .
+            SRC_DIR=$(find extracted -maxdepth 4 -name "gradlew" -type f -exec dirname {} \; | head -n 1 || true)
           fi
+
+          if [ -z "${SRC_DIR:-}" ] || [ ! -f "$SRC_DIR/gradlew" ]; then
+            echo "Error: gradlew not found inside kala-browser.zip"
+            exit 1
+          fi
+
+          rsync -a --exclude='.git' --exclude='.github' "$SRC_DIR/" ./
           chmod +x gradlew
 
           mkdir -p app
-          cat << 'EOF' > app/google-services.json
+          if [ ! -f "app/google-services.json" ]; then
+            cat << 'EOF' > app/google-services.json
           {
             "project_info": {
               "project_number": "123456789012",
@@ -59,6 +72,7 @@ jobs:
             "configuration_version": "1"
           }
           EOF
+          fi
 
           if [ ! -f "debug.keystore" ]; then
             keytool -genkeypair -v -keystore debug.keystore \
@@ -72,18 +86,21 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+          cache: 'gradle'
 
       - name: Accept Android SDK Licenses
         run: |
-          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          yes | sdkmanager --licenses --sdk_root=$ANDROID_SDK_ROOT >/dev/null || true
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          yes | sdkmanager --licenses --sdk_root="$SDK_ROOT" >/dev/null || true
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew assembleDebug --stacktrace --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: kala-browser-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
