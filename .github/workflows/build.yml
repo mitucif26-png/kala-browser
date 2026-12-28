@@ -16,15 +16,15 @@ jobs:
       - name: Extract project ZIP (if exists)
         run: |
           set -euo pipefail
+          ZIP_FILE=""
           if [ -f "kala-browser.zip" ]; then
-            echo "Found kala-browser.zip, extracting..."
-            unzip -o kala-browser.zip
-          elif ls *.zip 1> /dev/null 2>&1; then
+            ZIP_FILE="kala-browser.zip"
+          elif ls *.zip 1>/dev/null 2>&1; then
             ZIP_FILE=$(ls *.zip | head -n 1)
-            echo "Found $ZIP_FILE, extracting..."
+          fi
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Extracting $ZIP_FILE..."
             unzip -o "$ZIP_FILE"
-          else
-            echo "No ZIP file found. Proceeding with existing repository files."
           fi
 
       - name: Set up JDK 17
@@ -36,21 +36,20 @@ jobs:
       - name: Accept Android SDK Licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
-      - name: Prepare keystores and google-services.json
+      - name: Locate Android project & prepare files
         run: |
           set -euo pipefail
-          GRADLE_PATH=$(find . -maxdepth 4 -name "gradlew" | head -n 1)
+          GRADLE_PATH=$(find . -maxdepth 4 -name "gradlew" | head -n 1 || true)
           if [ -z "$GRADLE_PATH" ]; then
-            echo "Error: gradlew not found!"
+            echo "ERROR: gradlew not found in repository!"
+            ls -la
             exit 1
           fi
           PROJECT_DIR=$(dirname "$GRADLE_PATH")
-          echo "Project root: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR"
 
-          # 1. Debug keystore: রুট ও app ফোল্ডারে না থাকলে তৈরি করুন
           for KS in "$PROJECT_DIR/debug.keystore" "$PROJECT_DIR/app/debug.keystore"; do
             if [ ! -f "$KS" ]; then
-              echo "Generating debug keystore at $KS"
               mkdir -p "$(dirname "$KS")"
               keytool -genkeypair -v \
                 -keystore "$KS" \
@@ -62,39 +61,12 @@ jobs:
             fi
           done
 
-          # 2. google-services.json: না থাকলে সম্ভাব্য লোকেশনে মিনিমাল ফাইল দিন
-          GS_CONTENT='{
-            "project_info": {
-              "project_number": "0",
-              "firebase_url": "https://dummy-project.firebaseio.com",
-              "project_id": "dummy-project",
-              "storage_bucket": "dummy-project.appspot.com"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:0:android:0000000000000000",
-                  "android_client_info": {
-                    "package_name": "com.example.kalabrowser"
-                  }
-                },
-                "oauth_client": [],
-                "api_key": [{ "current_key": "AIzaSyDummyKeyForBuildOnly" }],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": []
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }'
-
+          GS_JSON='{"project_info":{"project_number":"0","project_id":"dummy-project"},"client":[],"configuration_version":"1"}'
           for APP_DIR in $(find "$PROJECT_DIR" -maxdepth 3 -type d -name "app"); do
-            for TARGET in "$APP_DIR/google-services.json" "$APP_DIR/src/debug/google-services.json" "$APP_DIR/src/release/google-services.json"; do
+            for TARGET in "$APP_DIR/google-services.json" "$APP_DIR/src/debug/google-services.json"; do
               if [ ! -f "$TARGET" ]; then
                 mkdir -p "$(dirname "$TARGET")"
-                printf '%s\n' "$GS_CONTENT" > "$TARGET"
+                printf '%s\n' "$GS_JSON" > "$TARGET"
               fi
             done
           done
@@ -106,7 +78,19 @@ jobs:
           DIR=$(dirname "$GRADLE_PATH")
           cd "$DIR"
           chmod +x gradlew
-          ./gradlew assembleDebug --no-configuration-cache --stacktrace
+
+          set +e
+          ./gradlew assembleDebug --no-configuration-cache --console=plain > gradle.log 2>&1
+          CODE=$?
+          set -e
+
+          if [ "$CODE" -ne 0 ]; then
+            echo "===== FAILURE SUMMARY ====="
+            grep -nE "FAILURE:|Caused by:|Execution failed|e: |error:|Keystore|google-services" gradle.log | head -n 40 || true
+            echo "===== TAIL (NO STACKTRACE) ====="
+            grep -vE "^[[:space:]]*(at |org\.gradle\.|com\.android\.|java\.|jdk\.|\.\.\. [0-9]+ more)" gradle.log | tail -n 60 || true
+            exit "$CODE"
+          fi
 
       - name: Upload APK artifact
         if: always()
