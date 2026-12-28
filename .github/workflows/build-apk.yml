@@ -1,0 +1,33 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build Debug APK
+        run: |
+          set -e
+          GRADLE=$(find . -maxdepth 4 -name "gradlew" | head -n 1)
+          DIR=$(dirname "$GRADLE")
+          cd "$DIR"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-configuration-cache --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: debug-apk
+          path: "**/*.apk"
+          if-no-files-found: ignore
