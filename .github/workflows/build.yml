@@ -1,101 +1,35 @@
-name: Build Android APK
+name: Debug APK Check
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main, master ]
-  workflow_dispatch:
 
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Extract project ZIP (if exists)
+      - name: Check repo & find gradlew
         run: |
-          set -euo pipefail
-          ZIP_FILE=""
-          if [ -f "kala-browser.zip" ]; then
-            ZIP_FILE="kala-browser.zip"
-          elif ls *.zip 1>/dev/null 2>&1; then
-            ZIP_FILE=$(ls *.zip | head -n 1)
-          fi
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Extracting $ZIP_FILE..."
-            unzip -o "$ZIP_FILE"
-          fi
+          ls -la
+          find . -maxdepth 4 -name "gradlew"
+          find . -maxdepth 4 -name "build.gradle*"
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
-      - name: Accept Android SDK Licenses
-        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-
-      - name: Locate Android project & prepare files
+      - name: Run assembleDebug
         run: |
-          set -euo pipefail
-          GRADLE_PATH=$(find . -maxdepth 4 -name "gradlew" | head -n 1 || true)
-          if [ -z "$GRADLE_PATH" ]; then
-            echo "ERROR: gradlew not found in repository!"
-            ls -la
+          GRADLE=$(find . -maxdepth 4 -name "gradlew" | head -n 1)
+          if [ -z "$GRADLE" ]; then
+            echo "NO_GRADLEW"
             exit 1
           fi
-          PROJECT_DIR=$(dirname "$GRADLE_PATH")
-          echo "PROJECT_DIR=$PROJECT_DIR"
-
-          for KS in "$PROJECT_DIR/debug.keystore" "$PROJECT_DIR/app/debug.keystore"; do
-            if [ ! -f "$KS" ]; then
-              mkdir -p "$(dirname "$KS")"
-              keytool -genkeypair -v \
-                -keystore "$KS" \
-                -storepass android \
-                -keypass android \
-                -alias androiddebugkey \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
-          done
-
-          GS_JSON='{"project_info":{"project_number":"0","project_id":"dummy-project"},"client":[],"configuration_version":"1"}'
-          for APP_DIR in $(find "$PROJECT_DIR" -maxdepth 3 -type d -name "app"); do
-            for TARGET in "$APP_DIR/google-services.json" "$APP_DIR/src/debug/google-services.json"; do
-              if [ ! -f "$TARGET" ]; then
-                mkdir -p "$(dirname "$TARGET")"
-                printf '%s\n' "$GS_JSON" > "$TARGET"
-              fi
-            done
-          done
-
-      - name: Build Debug APK
-        run: |
-          set -euo pipefail
-          GRADLE_PATH=$(find . -maxdepth 4 -name "gradlew" | head -n 1)
-          DIR=$(dirname "$GRADLE_PATH")
+          DIR=$(dirname "$GRADLE")
           cd "$DIR"
           chmod +x gradlew
-
-          set +e
-          ./gradlew assembleDebug --no-configuration-cache --console=plain > gradle.log 2>&1
-          CODE=$?
-          set -e
-
-          if [ "$CODE" -ne 0 ]; then
-            echo "===== FAILURE SUMMARY ====="
-            grep -nE "FAILURE:|Caused by:|Execution failed|e: |error:|Keystore|google-services" gradle.log | head -n 40 || true
-            echo "===== TAIL (NO STACKTRACE) ====="
-            grep -vE "^[[:space:]]*(at |org\.gradle\.|com\.android\.|java\.|jdk\.|\.\.\. [0-9]+ more)" gradle.log | tail -n 60 || true
-            exit "$CODE"
-          fi
-
-      - name: Upload APK artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: kala-browser-debug-apk
-          path: "**/*.apk"
-          if-no-files-found: ignore
+          ./gradlew assembleDebug --no-configuration-cache --console=plain
