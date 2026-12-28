@@ -15,6 +15,7 @@ jobs:
 
       - name: Extract project ZIP (if exists)
         run: |
+          set -euo pipefail
           if [ -f "kala-browser.zip" ]; then
             echo "Found kala-browser.zip, extracting..."
             unzip -o kala-browser.zip
@@ -35,27 +36,82 @@ jobs:
       - name: Accept Android SDK Licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
+      - name: Prepare keystores and google-services.json
+        run: |
+          set -euo pipefail
+          GRADLE_PATH=$(find . -maxdepth 4 -name "gradlew" | head -n 1)
+          if [ -z "$GRADLE_PATH" ]; then
+            echo "Error: gradlew not found!"
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$GRADLE_PATH")
+          echo "Project root: $PROJECT_DIR"
+
+          # 1. Debug keystore: রুট ও app ফোল্ডারে না থাকলে তৈরি করুন
+          for KS in "$PROJECT_DIR/debug.keystore" "$PROJECT_DIR/app/debug.keystore"; do
+            if [ ! -f "$KS" ]; then
+              echo "Generating debug keystore at $KS"
+              mkdir -p "$(dirname "$KS")"
+              keytool -genkeypair -v \
+                -keystore "$KS" \
+                -storepass android \
+                -keypass android \
+                -alias androiddebugkey \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          done
+
+          # 2. google-services.json: না থাকলে সম্ভাব্য লোকেশনে মিনিমাল ফাইল দিন
+          GS_CONTENT='{
+            "project_info": {
+              "project_number": "0",
+              "firebase_url": "https://dummy-project.firebaseio.com",
+              "project_id": "dummy-project",
+              "storage_bucket": "dummy-project.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:0:android:0000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.example.kalabrowser"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [{ "current_key": "AIzaSyDummyKeyForBuildOnly" }],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }'
+
+          for APP_DIR in $(find "$PROJECT_DIR" -maxdepth 3 -type d -name "app"); do
+            for TARGET in "$APP_DIR/google-services.json" "$APP_DIR/src/debug/google-services.json" "$APP_DIR/src/release/google-services.json"; do
+              if [ ! -f "$TARGET" ]; then
+                mkdir -p "$(dirname "$TARGET")"
+                printf '%s\n' "$GS_CONTENT" > "$TARGET"
+              fi
+            done
+          done
+
       - name: Build Debug APK
         run: |
-          if [ -f "gradlew" ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug
-          else
-            # যদি ZIP এক্সট্র্যাক্ট করার পর ফাইলগুলো কোনো সাব-ফোল্ডারের ভেতর থাকে
-            GRADLE_PATH=$(find . -maxdepth 3 -name "gradlew" | head -n 1)
-            if [ -n "$GRADLE_PATH" ]; then
-              DIR=$(dirname "$GRADLE_PATH")
-              cd "$DIR"
-              chmod +x gradlew
-              ./gradlew assembleDebug
-            else
-              echo "Error: gradlew not found!"
-              exit 1
-            fi
-          fi
+          set -euo pipefail
+          GRADLE_PATH=$(find . -maxdepth 4 -name "gradlew" | head -n 1)
+          DIR=$(dirname "$GRADLE_PATH")
+          cd "$DIR"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-configuration-cache --stacktrace
 
       - name: Upload APK artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kala-browser-debug-apk
           path: "**/*.apk"
+          if-no-files-found: ignore
